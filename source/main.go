@@ -29,6 +29,7 @@ import (
 	"yago/internal/metrics"
 	"yago/internal/mobile"
 	"yago/internal/music"
+	"yago/internal/nowplaying"
 	"yago/internal/store"
 	"yago/internal/updates"
 )
@@ -46,7 +47,7 @@ func main() {
 	}
 	exe, _ := os.Executable()
 	defaultDir := filepath.Join(filepath.Dir(exe), "state")
-	if runtime.GOOS == "android" {
+	if runtime.GOOS == "android" || runtime.GOOS == "darwin" {
 		base, err := os.UserConfigDir()
 		if err != nil {
 			log.Fatal(err)
@@ -1218,6 +1219,13 @@ func (u *UI) backgroundTick() {
 	u.finishPlaybackLoad()
 	u.savePlayback(false)
 	u.maybePrefetchWave()
+	if s := u.player.Snapshot(); u.current.ID != "" {
+		album := ""
+		if len(u.current.Albums) > 0 {
+			album = u.current.Albums[0].Title
+		}
+		nowplaying.Publish(nowplaying.Track{Title: u.current.Title, Artist: u.current.Artist(), Album: album, DurationSec: float64(u.current.DurationMS) / 1000, ArtworkURL: u.current.CoverURI}, s.Playing && !u.pauseRequested, s.Position)
+	}
 	if runtime.GOOS != "android" {
 		return
 	}
@@ -1228,6 +1236,12 @@ func (u *UI) backgroundTick() {
 	}
 }
 func (u *UI) mediaCommand(command string) {
+	if strings.HasPrefix(command, "seek ") {
+		if v, e := strconv.ParseFloat(strings.TrimSpace(strings.TrimPrefix(command, "seek ")), 64); e == nil {
+			u.seekTo(v)
+		}
+		return
+	}
 	if u.autoCommand(command) {
 		return
 	}

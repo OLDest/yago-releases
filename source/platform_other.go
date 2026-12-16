@@ -2,7 +2,24 @@
 
 package main
 
-import gioevent "gioui.org/io/event"
+import (
+	"log"
 
-func (u *UI) initPlatform()                  {}
+	gioevent "gioui.org/io/event"
+	"yago/internal/mobile"
+	"yago/internal/nowplaying"
+)
+
+func (u *UI) initPlatform() {
+	go func() {
+		if err := nowplaying.Start(u.ctx, func(command string) {
+			select {
+			case mobile.Commands <- command:
+			case <-u.ctx.Done():
+			}
+		}); err != nil {
+			log.Print("now playing: " + err.Error())
+		}
+	}()
+}
 func (u *UI) platformEvent(e gioevent.Event) {}

@@ -1,5 +1,3 @@
-//go:build windows || android
-
 package main
 
 import (
