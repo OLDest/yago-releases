@@ -4,6 +4,7 @@ package main
 
 import (
 	"log"
+	"runtime"
 
 	gioevent "gioui.org/io/event"
 	"yago/internal/mobile"
@@ -11,6 +12,9 @@ import (
 )
 
 func (u *UI) initPlatform() {
+	if runtime.GOOS != "darwin" {
+		return
+	}
 	go func() {
 		if err := nowplaying.Start(u.ctx, func(command string) {
 			select {
