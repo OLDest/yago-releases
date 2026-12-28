@@ -1,0 +1,4 @@
+PLAN.md export-ignore
+AGENTS.md export-ignore
+ZVUK_WINDOWS_LOCAL.md export-ignore
+toolchain-patches/entropy_fips140.go.txt text eol=lf
