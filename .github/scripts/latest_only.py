@@ -17,6 +17,7 @@ REPO = 'OLDest/yago-releases'
 API = 'https://api.github.com/repos/' + REPO
 TOKEN = os.environ['GH_TOKEN']
 PUBLIC_KEY = '2wg1uKVpI1ZokABNuJZQ1/vS/aMEi21WgwI6vTP65n8='
+BUILD_ASSETS = {'YaGo.exe', 'YaGo-android.apk', 'YaGo-linux-amd64.tar.gz'}
 
 
 def api(path, method='GET', data=None):
@@ -69,6 +70,21 @@ def git(work, *args, input=None):
     return subprocess.check_output(['git', *args], cwd=work, input=input).decode().strip()
 
 
+def download_total(work, latest, retired):
+    """Save retiring asset counts once and add the live release to the estimate."""
+    ledger = work / 'downloads.json'
+    counts = json.loads(ledger.read_text(encoding='utf-8')) if ledger.exists() else {}
+    for release in retired:
+        for asset in pages(f"/releases/{release['id']}/assets"):
+            if asset['name'] in BUILD_ASSETS:
+                key = str(asset['id'])
+                counts[key] = max(counts.get(key, 0), asset['download_count'])
+    ledger.write_text(json.dumps(counts, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    live = [a for a in pages(f"/releases/{latest['id']}/assets") if a['name'] in BUILD_ASSETS]
+    live_ids = {str(a['id']) for a in live}
+    return 1500 + sum(n for key, n in counts.items() if key not in live_ids) + sum(a['download_count'] for a in live)
+
+
 def enforce():
     """Verify release completeness before replacing references or deleting older downloads."""
     latest, _ = current()
@@ -79,7 +95,9 @@ def enforce():
     assets = {a['name']: a for a in latest['assets']}
     if not required.issubset(assets) or any(a['state'] != 'uploaded' for a in latest['assets']):
         raise RuntimeError('Latest release assets are not complete yet')
-    content = {name: download(assets[name]) for name in required}
+    # Use GitHub's server-side digest for binaries so scheduled runs do not add downloads.
+    content = {name: download(assets[name]) for name in required
+               if name not in BUILD_ASSETS or not assets[name].get('digest')}
     sums = dict((line.split(maxsplit=1)[1].strip().lstrip('*'), line.split()[0])
                 for line in content['SHA256SUMS.txt'].decode().splitlines() if line.strip())
     for name in required - {'SHA256SUMS.txt'}:
@@ -87,7 +105,8 @@ def enforce():
         # other assets while binaries still require explicit release checksums.
         if name not in sums and name not in {'YaGo.exe', 'YaGo-android.apk'} and assets[name].get('digest'):
             continue
-        if sums.get(name) != hashlib.sha256(content[name]).hexdigest():
+        digest = hashlib.sha256(content[name]).hexdigest() if name in content else assets[name]['digest'].removeprefix('sha256:')
+        if sums.get(name) != digest:
             raise RuntimeError('SHA256SUMS mismatch: ' + name)
     envelope = json.loads(content['updates.json'])
     payload = base64.b64decode(envelope['payload'], validate=True)
@@ -95,8 +114,10 @@ def enforce():
     if manifest['repo'] != REPO or manifest['version'] != version:
         raise RuntimeError('Update manifest version mismatch')
     for item in manifest['artifacts'].values():
-        raw = content[item['name']]
-        if len(raw) != item['size'] or hashlib.sha256(raw).hexdigest() != item['sha256']:
+        name = item['name']
+        asset = assets[name]
+        digest = 'sha256:' + hashlib.sha256(content[name]).hexdigest() if name in content else asset['digest']
+        if asset['size'] != item['size'] or digest != 'sha256:' + item['sha256']:
             raise RuntimeError('Update artifact mismatch')
 
     with tempfile.TemporaryDirectory(prefix='yago-snapshot-') as temporary:
@@ -152,6 +173,12 @@ def enforce():
         # an obsolete README containing previous release announcements.
         text = (work / '.github/README.template.md').read_text(encoding='utf-8')
         text = text.replace('{{VERSION}}', version).replace('{{SOURCE_COUNT}}', str(len(source_blobs)))
+        selected, releases = current()
+        if selected['id'] != latest['id']:
+            raise RuntimeError('A newer release appeared; retry with it')
+        retired = [r for r in releases if r['id'] != latest['id'] and not r['draft']
+                   and r['created_at'] <= latest['created_at']]
+        text = text.replace('{{DOWNLOADS}}', f'{download_total(work, latest, retired):,}'.replace(',', ' '))
         readme.write_text(text, encoding='utf-8')
         git(work, 'init', '-b', 'docs/yago-store-privacy')
         git(work, 'config', 'core.autocrlf', 'false')
@@ -194,9 +221,8 @@ def enforce():
         # Only now remove older versions; never delete drafts or a concurrent new release.
         if current()[0]['id'] != latest['id']:
             raise RuntimeError('A newer release appeared; old releases retained')
-        for release in pages('/releases'):
-            if release['id'] != latest['id'] and not release['draft'] and release['created_at'] <= latest['created_at']:
-                api('/releases/' + str(release['id']), 'DELETE')
+        for release in retired:
+            api('/releases/' + str(release['id']), 'DELETE')
         for ref in refs:
             if ref['ref'] != 'refs/tags/' + tag:
                 api('/git/' + ref['ref'], 'DELETE')
