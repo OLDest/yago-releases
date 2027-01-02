@@ -1,0 +1,9 @@
+PLAN.md export-ignore
+AGENTS.md export-ignore
+ZVUK_WINDOWS_LOCAL.md export-ignore
+docs/archive export-ignore
+toolchain-patches/entropy_fips140.go.txt text eol=lf
+CODEX-MTS.md export-ignore
+*.apk export-ignore
+*.apk.sha256 export-ignore
+SHA256SUMS.txt export-ignore
